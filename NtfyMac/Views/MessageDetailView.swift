@@ -399,12 +399,6 @@ private struct AttachmentContentView<Row: View>: View {
         case unavailable
     }
 
-    private struct ServerError: Decodable {
-        let code: Int
-        let http: Int
-        let error: String
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             switch result {
@@ -455,8 +449,9 @@ private struct AttachmentContentView<Row: View>: View {
             }
 
             guard (200..<300).contains(httpResponse.statusCode) else {
-                // Only an ntfy-hosted attachment can be classified as expired.
-                result = attachment.isHostedByNtfy && isExpiredResponse(data)
+                // A failed request is only considered expired if the local
+                // attachment expiration timestamp has actually passed.
+                result = attachment.isHostedByNtfy && attachment.isExpired
                     ? .expired
                     : .unavailable
                 return
@@ -482,19 +477,6 @@ private struct AttachmentContentView<Row: View>: View {
                 result = .unavailable
             }
         }
-    }
-
-    private func isExpiredResponse(_ data: Data) -> Bool {
-        guard let error = try? JSONDecoder().decode(
-            ServerError.self,
-            from: data
-        ) else {
-            return false
-        }
-
-        return error.code == 40401
-            && error.http == 404
-            && error.error == "page not found"
     }
 
     private func errorRow(_ message: String, showsRetry: Bool = false) -> some View {
