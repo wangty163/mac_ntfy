@@ -247,6 +247,7 @@ struct ComposeView: View {
         .onChange(of: attachmentMode) { newMode in
             if newMode == .url {
                 selectedFileURL = nil
+                attachmentError = nil
             } else {
                 req.attachURL = ""
             }
