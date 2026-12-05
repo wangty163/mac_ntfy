@@ -101,6 +101,17 @@ struct SettingsView: View {
                     manager.clearHistory()
                 }
             }
+            Section("Attachments") {
+                Stepper(
+                    "Maximum attachment size: \(settings.maxAttachmentSizeMB) MB",
+                    value: $settings.maxAttachmentSizeMB,
+                    in: 5...100,
+                    step: 5
+                )
+                Text("Files larger than this limit cannot be attached to messages.")
+                    .appFont(.caption)
+                    .foregroundStyle(.secondary)
+            }
             Section("Backup & Migration") {
                 HStack {
                     Button("Export Configuration…", systemImage: "square.and.arrow.up") {

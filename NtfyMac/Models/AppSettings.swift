@@ -25,6 +25,7 @@ final class AppSettings: ObservableObject {
         static let notificationsPausedUntil = "notificationsPausedUntil"
         static let textSizeIncrease = "textSizeIncrease"
         static let notificationPauseDuration = "notificationPauseDuration"
+        static let maxAttachmentSizeMB = "maxAttachmentSizeMB"
     }
 
     @Published var defaultServer: String {
@@ -81,14 +82,19 @@ final class AppSettings: ObservableObject {
         }
     }
     @Published var notificationPauseDuration: NotificationPauseDuration? {
-    didSet {
-        if let notificationPauseDuration {
-            defaults.set(notificationPauseDuration.rawValue, forKey: Keys.notificationPauseDuration)
-        } else {
-            defaults.removeObject(forKey: Keys.notificationPauseDuration)
+        didSet {
+            if let notificationPauseDuration {
+                defaults.set(notificationPauseDuration.rawValue, forKey: Keys.notificationPauseDuration)
+            } else {
+                defaults.removeObject(forKey: Keys.notificationPauseDuration)
+            }
         }
     }
-}
+    @Published var maxAttachmentSizeMB: Int {
+        didSet {
+            defaults.set(maxAttachmentSizeMB, forKey: Keys.maxAttachmentSizeMB)
+        }
+    }
 
     // Proxy handling for all ntfy traffic; see ProxyConfig for the rationale.
     @Published var proxyMode: ProxyMode {
@@ -132,6 +138,7 @@ final class AppSettings: ObservableObject {
             Keys.quietHoursEnabled: false,
             Keys.quietStartMinutes: 22 * 60,
             Keys.quietEndMinutes: 8 * 60,
+            Keys.maxAttachmentSizeMB: 15,
         ])
         defaults.register(defaults: ProxyConfig.registrationDefaults)
         defaultServer = defaults.string(forKey: Keys.defaultServer) ?? "https://ntfy.sh"
@@ -148,6 +155,7 @@ final class AppSettings: ObservableObject {
         quietEndMinutes = defaults.integer(forKey: Keys.quietEndMinutes)
         notificationsPausedUntil = defaults.object(forKey: Keys.notificationsPausedUntil) as? Date
         notificationPauseDuration = defaults.string(forKey: Keys.notificationPauseDuration).flatMap(NotificationPauseDuration.init(rawValue:))
+        maxAttachmentSizeMB = max(5, min(100, defaults.integer(forKey: Keys.maxAttachmentSizeMB)))
 
         let proxy = ProxyConfig.current(defaults: defaults)
         proxyMode = proxy.mode
