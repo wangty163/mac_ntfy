@@ -17,6 +17,7 @@ struct ComposeView: View {
 
     let subscription: Subscription
     @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var settings: AppSettings
 
     @State private var req = PublishRequest()
     @State private var tagsText = ""
@@ -25,6 +26,7 @@ struct ComposeView: View {
     @State private var attachmentMode: AttachmentMode = .url
     @State private var selectedFileURL: URL?
     @State private var showingFileImporter = false
+    @State private var attachmentError: String?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -151,6 +153,7 @@ struct ComposeView: View {
 
                                             Button {
                                                 self.selectedFileURL = nil
+                                                self.attachmentError = nil
                                             } label: {
                                                 Image(systemName: "xmark.circle.fill")
                                                     .foregroundStyle(.secondary)
@@ -189,6 +192,13 @@ struct ComposeView: View {
                         .lineLimit(2)
                         .truncationMode(.tail)
                 }
+                if let attachmentError {
+                    Label(attachmentError, systemImage: "exclamationmark.triangle")
+                        .appFont(.caption)
+                        .foregroundStyle(.red)
+                        .lineLimit(2)
+                        .truncationMode(.tail)
+                }
 
                 Spacer(minLength: 8)
 
@@ -210,7 +220,11 @@ struct ComposeView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
-                .disabled(sending || req.message.isEmpty)
+                .disabled(
+                    sending
+                    || req.message.isEmpty
+                    || attachmentError != nil
+                )
             }
             .padding(16)
         }
@@ -223,11 +237,11 @@ struct ComposeView: View {
             switch result {
             case .success(let urls):
                 selectedFileURL = urls.first
-                req.attachURL = ""
-                errorText = nil
+                validateSelectedFile()
 
             case .failure(let error):
-                errorText = error.localizedDescription
+                selectedFileURL = nil
+                attachmentError = error.localizedDescription
             }
         }
         .onChange(of: attachmentMode) { newMode in
@@ -250,7 +264,6 @@ struct ComposeView: View {
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
 
-        // Only URL mode sends the attach URL through the JSON API.
         if attachmentMode == .file {
             req.attachURL = ""
         }
@@ -258,20 +271,26 @@ struct ComposeView: View {
         let requestToSend = req
         let fileURLToSend = attachmentMode == .file ? selectedFileURL : nil
 
+        // Capture the setting on the main actor before starting the task.
+        let attachmentLimitMB = settings.maxAttachmentSizeMB
+        let attachmentLimitBytes = Int64(attachmentLimitMB) * 1_024 * 1_024
+
         Task { @MainActor in
             do {
                 var attachment: LocalAttachment?
 
                 if let fileURL = fileURLToSend {
-                    let didStartAccessing =
-                        fileURL.startAccessingSecurityScopedResource()
-                    defer {
-                        if didStartAccessing {
-                            fileURL.stopAccessingSecurityScopedResource()
-                        }
-                    }
+                    // File I/O runs outside the main actor.
+                    let data = try await Task.detached(
+                        priority: .userInitiated
+                    ) {
+                        try LocalAttachmentLoader.read(
+                            from: fileURL,
+                            maxBytes: attachmentLimitBytes,
+                            limitMB: attachmentLimitMB
+                        )
+                    }.value
 
-                    let data = try Data(contentsOf: fileURL)
                     let filename = fileURL.lastPathComponent
                     let contentType =
                         UTType(
@@ -300,5 +319,99 @@ struct ComposeView: View {
                     ?? error.localizedDescription
             }
         }
+    }
+
+    private func validateSelectedFile() {
+        attachmentError = nil
+
+        guard let fileURL = selectedFileURL else {
+            return
+        }
+
+        let limitMB = settings.maxAttachmentSizeMB
+
+        do {
+            let attributes = try FileManager.default.attributesOfItem(
+                atPath: fileURL.path
+            )
+
+            if let fileSize = attributes[.size] as? NSNumber {
+                let maxBytes = Int64(limitMB) * 1_024 * 1_024
+
+                if fileSize.int64Value > maxBytes {
+                    attachmentError =
+                        "This file exceeds the \(limitMB) MB attachment limit. Select a smaller file or increase the limit in Settings."
+                }
+            }
+        } catch {
+            attachmentError =
+                "Unable to check the selected file size: \(error.localizedDescription)"
+        }
+    }
+}
+
+private enum LocalAttachmentReadError: LocalizedError {
+    case exceedsLimit(limitMB: Int)
+
+    var errorDescription: String? {
+        switch self {
+        case .exceedsLimit(let limitMB):
+            return "Attachment exceeds the \(limitMB) MB limit. Change the limit in Settings or select a smaller file."
+        }
+    }
+}
+
+private enum LocalAttachmentLoader {
+    static func read(
+        from url: URL,
+        maxBytes: Int64,
+        limitMB: Int
+    ) throws -> Data {
+        let didStartAccessing = url.startAccessingSecurityScopedResource()
+        defer {
+            if didStartAccessing {
+                url.stopAccessingSecurityScopedResource()
+            }
+        }
+
+        // Reject oversized files before allocating their contents.
+        let attributes = try FileManager.default.attributesOfItem(
+            atPath: url.path
+        )
+
+        if let fileSize = attributes[.size] as? NSNumber,
+           fileSize.int64Value > maxBytes {
+            throw LocalAttachmentReadError.exceedsLimit(limitMB: limitMB)
+        }
+
+        let handle = try FileHandle(forReadingFrom: url)
+        defer {
+            try? handle.close()
+        }
+
+        var data = Data()
+        let chunkSize = 64 * 1024
+
+        while true {
+            let remaining = maxBytes - Int64(data.count)
+
+            // Read at most one byte beyond the limit to detect growth.
+            let bytesToRead = Int(min(Int64(chunkSize), remaining + 1))
+
+            guard let chunk = try handle.read(upToCount: bytesToRead),
+                  !chunk.isEmpty else {
+                break
+            }
+
+            guard Int64(chunk.count) <= remaining else {
+                throw LocalAttachmentReadError.exceedsLimit(
+                    limitMB: limitMB
+                )
+            }
+
+            data.append(chunk)
+        }
+
+        return data
     }
 }
