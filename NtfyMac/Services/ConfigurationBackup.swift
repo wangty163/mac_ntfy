@@ -72,7 +72,7 @@ struct BackupSettings: Codable {
     let quietHoursEnabled: Bool
     let quietStartMinutes: Int
     let quietEndMinutes: Int
-    let maxAttachmentSizeMB: Int
+    let maxAttachmentSizeMB: Int?
 
     @MainActor
     init(_ settings: AppSettings) {
@@ -113,7 +113,7 @@ struct BackupSettings: Codable {
         settings.quietHoursEnabled = quietHoursEnabled
         settings.quietStartMinutes = max(0, min(1_439, quietStartMinutes))
         settings.quietEndMinutes = max(0, min(1_439, quietEndMinutes))
-        settings.maxAttachmentSizeMB = max(5, min(100, maxAttachmentSizeMB))
+        settings.maxAttachmentSizeMB = max(5, min(100, maxAttachmentSizeMB ?? settings.maxAttachmentSizeMB))
     }
 }
 
